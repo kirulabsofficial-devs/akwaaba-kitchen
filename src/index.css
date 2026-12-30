@@ -1,0 +1,185 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #f3f0ec;
+  --surface: #fffdf9;
+  --surface-soft: #e9e4dd;
+  --ink: #22201e;
+  --muted-display: #8c8781;
+  --muted: #635e58;
+  --accent: #e9461a;
+  --accent-fill: #d93d13;
+  --accent-hover: #c6350f;
+  --accent-text: #c9360e;
+  --walnut: #3e2b20;
+  --kraft: #c89f74;
+  --kraft-dark: #a67c52;
+  --border-subtle: rgba(34, 32, 30, 0.08);
+  --shadow-dish: 0 28px 52px -18px rgba(48, 30, 18, 0.30), 0 10px 22px -10px rgba(48, 30, 18, 0.16);
+  --shadow-cta: 0 18px 36px -10px rgba(233, 70, 26, 0.46), 0 6px 14px -4px rgba(233, 70, 26, 0.22);
+  --shadow-panel: 0 28px 70px -18px rgba(34, 32, 30, 0.22);
+}
+
+@layer base {
+  html {
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: 'Manrope', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+    overflow-x: clip;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--ink);
+    margin: 0;
+    min-height: 100svh;
+    overflow-x: clip;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
+  }
+
+  button:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-fill);
+    outline-offset: 3px;
+  }
+}
+
+/* Soft ambient pink-orange bottom wash inspired by the bright reference canvas */
+.ambient-warm-glow {
+  background:
+    radial-gradient(68% 46% at 50% 100%, rgba(233, 70, 26, 0.14) 0%, rgba(255, 162, 128, 0.09) 42%, rgba(243, 240, 236, 0) 78%),
+    radial-gradient(45% 32% at 18% 92%, rgba(255, 184, 148, 0.11) 0%, rgba(243, 240, 236, 0) 75%),
+    radial-gradient(42% 30% at 84% 94%, rgba(233, 70, 26, 0.09) 0%, rgba(243, 240, 236, 0) 75%);
+}
+
+/* Natural grounded cutout shadow that hugs overhead walnut boards & bowls */
+.dish-float-shadow {
+  filter: drop-shadow(0 24px 32px rgba(42, 26, 16, 0.22)) drop-shadow(0 6px 10px rgba(42, 26, 16, 0.11));
+}
+
+.dish-thumb-shadow {
+  filter: drop-shadow(0 10px 14px rgba(42, 26, 16, 0.18));
+}
+
+.topping-shadow {
+  filter: drop-shadow(0 8px 10px rgba(42, 26, 16, 0.22));
+}
+
+.cta-glow {
+  background-color: var(--accent-fill);
+  box-shadow: var(--shadow-cta);
+  transition: background-color 180ms ease, transform 140ms ease, box-shadow 180ms ease;
+}
+
+.cta-glow:hover {
+  background-color: var(--accent-hover);
+}
+
+.cta-glow:active {
+  transform: scale(0.985);
+}
+
+.tabular-price {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.heading-balance {
+  text-wrap: balance;
+}
+
+.copy-pretty {
+  text-wrap: pretty;
+}
+
+.safe-top {
+  padding-top: max(env(safe-area-inset-top), 0px);
+}
+
+.safe-bottom {
+  padding-bottom: max(env(safe-area-inset-bottom), 1rem);
+}
+
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 1rem;
+  z-index: 120;
+  background: var(--ink);
+  color: var(--surface);
+  padding: 0.75rem 1.25rem;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  transition: top 160ms ease;
+}
+
+.skip-link:focus {
+  top: 1rem;
+}
+
+/* Custom subtle scrollbars for sheets and horizontal filters */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.sheet-scroll {
+  overscroll-behavior: contain;
+}
+
+@keyframes chevronPulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: translateX(0);
+  }
+  50% {
+    opacity: 0.95;
+    transform: translateX(4px);
+  }
+}
+
+.chevron-nudge-1 {
+  animation: chevronPulse 1.4s ease-in-out infinite;
+}
+.chevron-nudge-2 {
+  animation: chevronPulse 1.4s ease-in-out 0.16s infinite;
+}
+.chevron-nudge-3 {
+  animation: chevronPulse 1.4s ease-in-out 0.32s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron-nudge-1,
+  .chevron-nudge-2,
+  .chevron-nudge-3 {
+    animation: none;
+    opacity: 0.75;
+  }
+}
