@@ -1,6 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent } from 'react';
-import { motion, AnimatePresence, useMotionValue, useSpring, useTransform, useReducedMotion } from 'framer-motion';
+import {
+  AnimatePresence,
+  MotionValue,
+  animate,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useTransform,
+} from 'framer-motion';
 import { ArrowRight, ChevronLeft, ChevronRight, Clock, Flame } from 'lucide-react';
 import { HERO_CATEGORIES, RESTAURANT_CONFIG } from '../config/restaurantConfig';
 import type { Dish, HeroCategoryId } from '../types/restaurant';
@@ -16,11 +24,140 @@ interface HeroCarouselProps {
 }
 
 /** Apple-style exponential decay momentum projection */
-function projectVelocity(velocityPxPerSec: number, decelerationRate = 0.996): number {
-  return (velocityPxPerSec / 1000) * decelerationRate / (1 - decelerationRate);
+function projectVelocity(velocityPxPerSec: number, decelerationRate = 0.994): number {
+  return ((velocityPxPerSec / 1000) * decelerationRate) / (1 - decelerationRate);
+}
+
+/** Shortest signed distance from continuous `pos` to `index` on a circular ring of length `total` */
+function wrapDelta(index: number, pos: number, total: number): number {
+  let d = (index - pos) % total;
+  if (d > total / 2) d -= total;
+  if (d <= -total / 2) d += total;
+  return d;
+}
+
+function mod(n: number, m: number): number {
+  return ((n % m) + m) % m;
 }
 
 const ARCH_OFFSETS_PX = [10, -4, -4, 10];
+
+interface CarouselSlideProps {
+  dish: Dish;
+  index: number;
+  total: number;
+  trackPos: MotionValue<number>;
+  slotGap: number;
+  sideScale: number;
+  arcDrop: number;
+  reduced: boolean;
+  isCurrent: boolean;
+  isCustomizerOpen: boolean;
+  onTapDish: () => void;
+}
+
+function CarouselSlide({
+  dish,
+  index,
+  total,
+  trackPos,
+  slotGap,
+  sideScale,
+  arcDrop,
+  reduced,
+  isCurrent,
+  isCustomizerOpen,
+  onTapDish,
+}: CarouselSlideProps) {
+  const rel = useTransform(trackPos, (pos) => wrapDelta(index, pos, total));
+
+  // Smooth continuous plate travel across the tabletop — zero popping, zero vanishing
+  const x = useTransform(rel, (d) => d * slotGap);
+  const y = useTransform(rel, (d) => {
+    const a = Math.min(Math.abs(d), 2.2);
+    // Gentle lazy-Susan curve: center sits highest, neighboring plates arc softly down
+    return reduced ? 0 : Math.pow(a, 1.35) * arcDrop;
+  });
+  const scale = useTransform(rel, [-2, -1, 0, 1, 2], [
+    sideScale * 0.78,
+    sideScale,
+    1,
+    sideScale,
+    sideScale * 0.78,
+  ]);
+  const rotate = useTransform(rel, [-2, -1, 0, 1, 2], reduced
+    ? [0, 0, 0, 0, 0]
+    : [-26, -15, 0, 15, 26]);
+  // Stay fully solid across center & peeking neighbors; only fade once past the viewport edge
+  const opacity = useTransform(rel, [-2.25, -1.65, -1, 0, 1, 1.65, 2.25], [
+    0,
+    0.84,
+    0.94,
+    1,
+    0.94,
+    0.84,
+    0,
+  ]);
+  const zIndex = useTransform(rel, (d) => Math.round(30 - Math.min(Math.abs(d), 3) * 10));
+  const pointerEvents = useTransform(rel, (d) => (Math.abs(d) < 1.35 ? 'auto' : 'none'));
+
+  // Hide the underlying duplicate image only while its shared-element clone lives in DishCustomizer
+  const hiddenForModal = isCurrent && isCustomizerOpen;
+
+  return (
+    <motion.div
+      style={{
+        x,
+        y,
+        scale,
+        rotate,
+        opacity: hiddenForModal ? 0 : opacity,
+        zIndex,
+        pointerEvents,
+        willChange: 'transform',
+      }}
+      className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[262px] h-[262px] sm:w-[325px] sm:h-[325px] lg:w-[365px] lg:h-[365px] xl:w-[392px] xl:h-[392px] flex items-center justify-center"
+    >
+      <button
+        type="button"
+        onClick={onTapDish}
+        aria-label={isCurrent ? `Customize ${dish.name}` : `Slide to ${dish.name}`}
+        tabIndex={isCurrent ? 0 : -1}
+        className="w-full h-full flex items-center justify-center rounded-full focus-visible:outline-offset-4"
+        style={{ cursor: 'inherit' }}
+      >
+        {isCurrent && !isCustomizerOpen ? (
+          <motion.img
+            layoutId={`dish-media-${dish.id}`}
+            src={dish.image}
+            alt={dish.imageAlt}
+            width={392}
+            height={392}
+            fetchPriority="high"
+            decoding="sync"
+            draggable={false}
+            transition={
+              reduced
+                ? { duration: 0.18 }
+                : { type: 'spring', stiffness: 260, damping: 28, mass: 0.9 }
+            }
+            className="w-full h-full object-contain dish-float-shadow pointer-events-none select-none"
+          />
+        ) : (
+          <img
+            src={dish.image}
+            alt=""
+            width={392}
+            height={392}
+            decoding="sync"
+            draggable={false}
+            className="w-full h-full object-contain dish-float-shadow pointer-events-none select-none"
+          />
+        )}
+      </button>
+    </motion.div>
+  );
+}
 
 export function HeroCarousel({
   activeCategory,
@@ -30,69 +167,135 @@ export function HeroCarousel({
   onCustomize,
   isCustomizerOpen,
 }: HeroCarouselProps) {
-  const reduced = useReducedMotion();
-  const categoryDishes = useMemo(
-    () =>
-      RESTAURANT_CONFIG.dishes.filter(
-        (d) => d.category === activeCategory && d.featuredInHero !== false
-      ),
-    [activeCategory]
-  );
-
-  const activeIndex = useMemo(() => {
-    const idx = categoryDishes.findIndex((d) => d.id === activeDishId);
-    return idx >= 0 ? idx : 0;
-  }, [categoryDishes, activeDishId]);
-
+  const reduced = Boolean(useReducedMotion());
   const allHeroDishes = useMemo(
     () => RESTAURANT_CONFIG.dishes.filter((d) => d.featuredInHero !== false),
     []
   );
+  const total = allHeroDishes.length;
 
-  const currentDish = categoryDishes[activeIndex] ?? RESTAURANT_CONFIG.dishes[0];
-  const globalIndex = allHeroDishes.findIndex((d) => d.id === currentDish.id);
+  const activeGlobalIndex = useMemo(() => {
+    const idx = allHeroDishes.findIndex((d) => d.id === activeDishId);
+    return idx >= 0 ? idx : 0;
+  }, [allHeroDishes, activeDishId]);
 
-  // Always show two visually distinct neighboring dishes peeking at the left & right edges
-  const prevDish = useMemo(() => {
-    if (categoryDishes.length >= 3) {
-      return categoryDishes[(activeIndex - 1 + categoryDishes.length) % categoryDishes.length];
-    }
-    if (allHeroDishes.length > 1) {
-      return allHeroDishes[(globalIndex - 1 + allHeroDishes.length) % allHeroDishes.length];
-    }
-    return null;
-  }, [categoryDishes, activeIndex, allHeroDishes, globalIndex]);
+  const currentDish = allHeroDishes[activeGlobalIndex] ?? RESTAURANT_CONFIG.dishes[0];
 
-  const nextDish = useMemo(() => {
-    if (categoryDishes.length >= 3) {
-      return categoryDishes[(activeIndex + 1) % categoryDishes.length];
-    }
-    if (allHeroDishes.length > 2) {
-      const candidate = allHeroDishes[(globalIndex + 1) % allHeroDishes.length];
-      if (candidate.id !== prevDish?.id && candidate.id !== currentDish.id) return candidate;
-      return allHeroDishes[(globalIndex + 2) % allHeroDishes.length];
-    }
-    return null;
-  }, [categoryDishes, activeIndex, allHeroDishes, globalIndex, prevDish, currentDish.id]);
-
-  const [direction, setDirection] = useState(1);
+  // Single continuous MotionValue drives every plate simultaneously along the circular track
+  const trackPos = useMotionValue(activeGlobalIndex);
+  const targetPosRef = useRef<number>(activeGlobalIndex);
+  const animRef = useRef<{ stop: () => void } | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stageWidth, setStageWidth] = useState(
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
   const [isDragging, setIsDragging] = useState(false);
 
-  const rawDragX = useMotionValue(0);
-  const smoothX = useSpring(rawDragX, { stiffness: 320, damping: 32, mass: 0.85 });
-  const dragRotate = useTransform(smoothX, [-260, 0, 260], [-12, 0, 12]);
-  const dragScale = useTransform(smoothX, [-260, 0, 260], [0.95, 1, 0.95]);
-
-  // Reset drag spring whenever dish changes cleanly
+  // Responsive spacing so neighboring plates always peek cleanly & partially cropped at edges
   useEffect(() => {
-    rawDragX.set(0);
-  }, [activeDishId, rawDragX]);
+    const el = stageRef.current;
+    if (!el) return;
+    const update = () => setStageWidth(el.getBoundingClientRect().width || window.innerWidth);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
-  const dragStateRef = useRef<{
+  const layout = useMemo(() => {
+    if (stageWidth < 640) {
+      // Mobile: crisp cropped peek of neighboring plates at left & right edges
+      return { slotGap: Math.max(230, stageWidth * 0.65), sideScale: 0.66, arcDrop: 14 };
+    }
+    if (stageWidth < 1024) {
+      return { slotGap: Math.min(470, stageWidth * 0.48), sideScale: 0.74, arcDrop: 20 };
+    }
+    // Desktop: oversized center dish with neighbors partially cropped at viewport edges
+    return { slotGap: Math.min(640, stageWidth * 0.47), sideScale: 0.79, arcDrop: 24 };
+  }, [stageWidth]);
+
+  const snapToIndex = useCallback(
+    (targetPos: number, releaseVelocitySlidesPerSec = 0) => {
+      animRef.current?.stop();
+      const rounded = Math.round(targetPos);
+      targetPosRef.current = rounded;
+      const nextDish = allHeroDishes[mod(rounded, total)];
+      if (nextDish && nextDish.id !== activeDishId) {
+        onSelectDishId(nextDish.id);
+      }
+      if (reduced) {
+        trackPos.set(rounded);
+        return;
+      }
+      animRef.current = animate(trackPos, rounded, {
+        type: 'spring',
+        stiffness: 230,
+        damping: 27,
+        mass: 0.9,
+        velocity: releaseVelocitySlidesPerSec,
+      });
+    },
+    [allHeroDishes, total, activeDishId, onSelectDishId, reduced, trackPos]
+  );
+
+  // Smoothly roll along the shortest circular path when category tab or external selection changes
+  useEffect(() => {
+    // Do not interrupt an active drag or velocity-handoff spring targeting this exact dish
+    if (Math.abs(wrapDelta(activeGlobalIndex, targetPosRef.current, total)) < 0.01) {
+      return;
+    }
+    const curr = trackPos.get();
+    const delta = wrapDelta(activeGlobalIndex, curr, total);
+    if (Math.abs(delta) < 0.004) return;
+    const target = curr + delta;
+    targetPosRef.current = Math.round(target);
+    animRef.current?.stop();
+    if (reduced) {
+      trackPos.set(target);
+      return;
+    }
+    animRef.current = animate(trackPos, target, {
+      type: 'spring',
+      stiffness: 215,
+      damping: 26,
+      mass: 0.92,
+    });
+  }, [activeGlobalIndex, total, reduced, trackPos]);
+
+  useEffect(() => {
+    return () => {
+      animRef.current?.stop();
+    };
+  }, []);
+
+  const stepBy = useCallback(
+    (delta: number) => {
+      const target = Math.round(trackPos.get()) + delta;
+      snapToIndex(target, delta * 0.6);
+    },
+    [trackPos, snapToIndex]
+  );
+
+  const jumpToGlobalIndex = useCallback(
+    (targetIdx: number) => {
+      const curr = trackPos.get();
+      const delta = wrapDelta(targetIdx, curr, total);
+      if (Math.abs(delta) < 0.01) {
+        onCustomize(allHeroDishes[targetIdx]);
+        return;
+      }
+      snapToIndex(curr + delta, Math.sign(delta) * 0.5);
+    },
+    [trackPos, total, snapToIndex, onCustomize, allHeroDishes]
+  );
+
+  // 1:1 Pointer drag tracking + velocity handoff (interruptible even mid-spring!)
+  const dragRef = useRef<{
     active: boolean;
     pointerId: number | null;
     startX: number;
     startY: number;
+    startPos: number;
     moved: boolean;
     samples: Array<{ x: number; t: number }>;
   }>({
@@ -100,97 +303,116 @@ export function HeroCarousel({
     pointerId: null,
     startX: 0,
     startY: 0,
+    startPos: 0,
     moved: false,
     samples: [],
   });
 
-  const stepDish = (delta: number) => {
-    if (categoryDishes.length <= 1) return;
-    setDirection(delta >= 0 ? 1 : -1);
-    const nextIdx = (activeIndex + delta + categoryDishes.length) % categoryDishes.length;
-    onSelectDishId(categoryDishes[nextIdx].id);
-  };
-
-  const jumpToDish = (target: Dish, dir: number) => {
-    setDirection(dir);
-    if (target.category !== activeCategory) {
-      onSelectCategory(target.category as HeroCategoryId);
-    }
-    onSelectDishId(target.id);
-  };
-
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    dragStateRef.current = {
+    // Stop any running spring cleanly at its exact live on-screen position (Apple interruptibility)
+    animRef.current?.stop();
+    const currentPos = trackPos.get();
+    dragRef.current = {
       active: true,
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
+      startPos: currentPos,
       moved: false,
       samples: [{ x: e.clientX, t: performance.now() }],
     };
-    setIsDragging(true);
-    e.currentTarget.setPointerCapture(e.pointerId);
   };
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const st = dragStateRef.current;
+    const st = dragRef.current;
     if (!st.active || st.pointerId !== e.pointerId) return;
     const dx = e.clientX - st.startX;
     const dy = e.clientY - st.startY;
     if (!st.moved && Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 12) {
-      // Let vertical page scroll take over
+      // Allow vertical page scroll on touch devices
       st.active = false;
       setIsDragging(false);
-      rawDragX.set(0);
+      snapToIndex(Math.round(trackPos.get()), 0);
       return;
     }
-    if (Math.abs(dx) > 8) st.moved = true;
-    const resisted = categoryDishes.length <= 1 ? dx * 0.25 : dx * 0.92;
-    rawDragX.set(resisted);
+    if (!st.moved && Math.abs(dx) > 7) {
+      st.moved = true;
+      setIsDragging(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Safe fallback if pointer already released
+      }
+    }
+    if (!st.moved) return;
+    // 1:1 physical slide ratio across the stage gap
+    const nextPos = st.startPos - dx / layout.slotGap;
+    trackPos.set(nextPos);
     const now = performance.now();
     st.samples.push({ x: e.clientX, t: now });
-    if (st.samples.length > 5) st.samples.shift();
+    if (st.samples.length > 6) st.samples.shift();
   };
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const st = dragStateRef.current;
-    if (!st.active) return;
+    const st = dragRef.current;
+    if (!st.active || st.pointerId !== e.pointerId) return;
     st.active = false;
     setIsDragging(false);
-    const dx = e.clientX - st.startX;
 
-    let velocity = 0;
+    if (!st.moved) {
+      // Let inner button click decide (customize center dish OR slide peeking neighbor)
+      return;
+    }
+
+    let vxPxPerSec = 0;
     if (st.samples.length >= 2) {
       const first = st.samples[0];
       const last = st.samples[st.samples.length - 1];
       const dt = Math.max(16, last.t - first.t);
-      velocity = ((last.x - first.x) / dt) * 1000;
+      vxPxPerSec = ((last.x - first.x) / dt) * 1000;
     }
 
-    const projected = dx + projectVelocity(velocity, 0.992);
-    if (!st.moved) {
-      rawDragX.set(0);
-      onCustomize(currentDish);
-      return;
+    const slideVelocity = -vxPxPerSec / layout.slotGap;
+    const projectedPx = -projectVelocity(vxPxPerSec, 0.992);
+    const projectedPos = trackPos.get() + projectedPx / layout.slotGap;
+
+    // Gentle flick bias so even a crisp short swipe reliably advances one plate
+    let target = Math.round(projectedPos);
+    const startRounded = Math.round(st.startPos);
+    if (target === startRounded && Math.abs(vxPxPerSec) > 220) {
+      target = startRounded + (vxPxPerSec < 0 ? 1 : -1);
     }
 
-    if (categoryDishes.length > 1 && (projected < -110 || dx < -72)) {
-      stepDish(1);
-    } else if (categoryDishes.length > 1 && (projected > 110 || dx > 72)) {
-      stepDish(-1);
-    } else {
-      rawDragX.set(0);
-    }
+    // Clamp max fling to 2 plates so it always feels grounded and readable
+    target = Math.max(startRounded - 2, Math.min(startRounded + 2, target));
+    snapToIndex(target, slideVelocity);
   };
 
+  // Prevent accidental click-to-customize right after completing a drag swipe
+  const handleSlideTap = useCallback(
+    (idx: number) => {
+      if (dragRef.current.moved) {
+        dragRef.current.moved = false;
+        return;
+      }
+      if (idx === activeGlobalIndex) {
+        onCustomize(allHeroDishes[idx]);
+      } else {
+        jumpToGlobalIndex(idx);
+      }
+    },
+    [activeGlobalIndex, onCustomize, allHeroDishes, jumpToGlobalIndex]
+  );
+
+  // Smooth horizontal trackpad / mouse-wheel paging
   const wheelLockRef = useRef(0);
   const handleWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
-    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 22) {
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 20) {
       const now = performance.now();
-      if (now - wheelLockRef.current < 420) return;
+      if (now - wheelLockRef.current < 360) return;
       wheelLockRef.current = now;
-      stepDish(e.deltaX > 0 ? 1 : -1);
+      stepBy(e.deltaX > 0 ? 1 : -1);
     }
   };
 
@@ -245,9 +467,7 @@ export function HeroCarousel({
             >
               <span
                 className="relative w-[50px] h-[50px] sm:w-[60px] sm:h-[60px] rounded-full flex items-center justify-center transition-opacity duration-200"
-                style={{
-                  opacity: isActive ? 1 : 0.56,
-                }}
+                style={{ opacity: isActive ? 1 : 0.56 }}
               >
                 <img
                   src={cat.thumbnail}
@@ -255,8 +475,11 @@ export function HeroCarousel({
                   width={60}
                   height={60}
                   decoding="sync"
-                  className={`w-full h-full object-contain dish-thumb-shadow transition-transform duration-200 ${isActive ? 'scale-[1.12]' : 'scale-95 saturate-[0.72] group-hover:opacity-100 group-hover:scale-100'
-                    }`}
+                  className={`w-full h-full object-contain dish-thumb-shadow transition-transform duration-200 ${
+                    isActive
+                      ? 'scale-[1.12]'
+                      : 'scale-95 saturate-[0.72] group-hover:opacity-100 group-hover:scale-100'
+                  }`}
                   draggable={false}
                 />
               </span>
@@ -280,233 +503,111 @@ export function HeroCarousel({
         })}
       </div>
 
-      {/* Oversized interactive overhead dish carousel */}
+      {/* Continuous physical dish carousel stage */}
       <div
-        className="relative mt-2 sm:mt-3 w-full h-[270px] sm:h-[330px] lg:h-[365px] xl:h-[390px] flex items-center justify-center select-none overflow-x-clip"
+        ref={stageRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onWheel={handleWheel}
         onKeyDown={(e) => {
           if (e.key === 'ArrowRight') {
             e.preventDefault();
-            stepDish(1);
+            stepBy(1);
           } else if (e.key === 'ArrowLeft') {
             e.preventDefault();
-            stepDish(-1);
+            stepBy(-1);
           }
         }}
         tabIndex={0}
         role="region"
         aria-roledescription="carousel"
-        aria-label={`${HERO_CATEGORIES.find((c) => c.id === activeCategory)?.label ?? 'Featured'} dishes carousel. Use left and right arrow keys to switch dishes.`}
+        aria-label="Featured Ghanaian dishes carousel. Drag, swipe, or use left and right arrow keys to slide between dishes."
+        style={{ touchAction: 'pan-y' }}
+        className={`relative mt-2 sm:mt-3 w-full h-[270px] sm:h-[330px] lg:h-[365px] xl:h-[395px] overflow-x-clip select-none ${
+          isDragging ? 'cursor-grabbing' : 'cursor-grab'
+        }`}
       >
-        {/* Left peeking neighbor dish — partially cropped at viewport edge */}
-        {prevDish && (
-          <motion.button
-            key={`prev-${prevDish.id}-${activeDishId}`}
-            type="button"
-            onClick={() => jumpToDish(prevDish, -1)}
-            aria-label={`View ${prevDish.name}`}
-            initial={reduced ? { opacity: 0 } : { opacity: 0.45, scale: 0.72, x: -24 }}
-            animate={{ opacity: 0.88, scale: 1, x: 0 }}
-            transition={reduced ? { duration: 0.2 } : { type: 'spring', stiffness: 220, damping: 28 }}
-            className="hidden sm:flex absolute left-[-130px] md:left-[-120px] lg:left-[-110px] xl:left-[-70px] top-1/2 -translate-y-1/2 w-[250px] h-[250px] md:w-[270px] md:h-[270px] lg:w-[300px] lg:h-[300px] xl:w-[320px] xl:h-[320px] items-center justify-center rounded-full focus-visible:outline-offset-4"
-          >
-            <img
-              src={prevDish.image}
-              alt=""
-              width={320}
-              height={320}
-              draggable={false}
-              className="w-full h-full object-contain dish-float-shadow -rotate-12 opacity-90 hover:opacity-100 transition-opacity duration-200"
-            />
-          </motion.button>
-        )}
+        {/* All hero dishes mounted on one continuous rotating/sliding track */}
+        {allHeroDishes.map((dish, idx) => (
+          <CarouselSlide
+            key={dish.id}
+            dish={dish}
+            index={idx}
+            total={total}
+            trackPos={trackPos}
+            slotGap={layout.slotGap}
+            sideScale={layout.sideScale}
+            arcDrop={layout.arcDrop}
+            reduced={reduced}
+            isCurrent={idx === activeGlobalIndex}
+            isCustomizerOpen={isCustomizerOpen}
+            onTapDish={() => handleSlideTap(idx)}
+          />
+        ))}
 
-        {/* Mobile cropped left peek */}
-        {prevDish && (
-          <button
-            type="button"
-            onClick={() => jumpToDish(prevDish, -1)}
-            aria-label={`View ${prevDish.name}`}
-            className="sm:hidden absolute left-[-108px] top-1/2 -translate-y-1/2 w-[166px] h-[166px] flex items-center justify-center rounded-full opacity-85"
-          >
-            <img
-              src={prevDish.image}
-              alt=""
-              width={166}
-              height={166}
-              draggable={false}
-              className="w-full h-full object-contain dish-float-shadow -rotate-12"
-            />
-          </button>
-        )}
-
-        {/* Right peeking neighbor dish — partially cropped at viewport edge */}
-        {nextDish && (
-          <motion.button
-            key={`next-${nextDish.id}-${activeDishId}`}
-            type="button"
-            onClick={() => jumpToDish(nextDish, 1)}
-            aria-label={`View ${nextDish.name}`}
-            initial={reduced ? { opacity: 0 } : { opacity: 0.45, scale: 0.72, x: 24 }}
-            animate={{ opacity: 0.88, scale: 1, x: 0 }}
-            transition={reduced ? { duration: 0.2 } : { type: 'spring', stiffness: 220, damping: 28 }}
-            className="hidden sm:flex absolute right-[-130px] md:right-[-120px] lg:right-[-110px] xl:right-[-70px] top-1/2 -translate-y-1/2 w-[250px] h-[250px] md:w-[270px] md:h-[270px] lg:w-[300px] lg:h-[300px] xl:w-[320px] xl:h-[320px] items-center justify-center rounded-full focus-visible:outline-offset-4"
-          >
-            <img
-              src={nextDish.image}
-              alt=""
-              width={320}
-              height={320}
-              draggable={false}
-              className="w-full h-full object-contain dish-float-shadow rotate-12 opacity-90 hover:opacity-100 transition-opacity duration-200"
-            />
-          </motion.button>
-        )}
-
-        {/* Mobile cropped right peek */}
-        {nextDish && (
-          <button
-            type="button"
-            onClick={() => jumpToDish(nextDish, 1)}
-            aria-label={`View ${nextDish.name}`}
-            className="sm:hidden absolute right-[-108px] top-1/2 -translate-y-1/2 w-[166px] h-[166px] flex items-center justify-center rounded-full opacity-85"
-          >
-            <img
-              src={nextDish.image}
-              alt=""
-              width={166}
-              height={166}
-              draggable={false}
-              className="w-full h-full object-contain dish-float-shadow rotate-12"
-            />
-          </button>
-        )}
-
-        {/* Centerpiece draggable dish */}
-        <motion.div
+        {/* Arrow buttons positioned cleanly in open whitespace between center and peeking dishes */}
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => stepBy(-1)}
+          aria-label="Previous dish"
+          className="hidden sm:flex absolute left-[24%] md:left-[26%] lg:left-[calc(50%-252px)] top-1/2 -translate-y-1/2 z-40 w-11 h-11 rounded-full items-center justify-center transition-colors duration-150 hover:bg-[#FFFDF9]"
           style={{
-            x: smoothX,
-            rotate: reduced ? 0 : dragRotate,
-            scale: reduced ? 1 : dragScale,
-            touchAction: 'pan-y',
+            backgroundColor: 'rgba(255, 253, 249, 0.88)',
+            color: 'var(--ink)',
+            boxShadow: '0 8px 20px rgba(34,32,30,0.09)',
           }}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          className={`relative z-10 w-[262px] h-[262px] sm:w-[325px] sm:h-[325px] lg:w-[365px] lg:h-[365px] xl:w-[390px] xl:h-[390px] flex items-center justify-center ${isDragging ? 'cursor-grabbing' : 'cursor-grab'
-            }`}
         >
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={currentDish.id}
-              initial={
-                reduced
-                  ? { opacity: 0 }
-                  : { opacity: 0, x: direction * 90, rotate: direction * 11, scale: 0.88 }
-              }
-              animate={{ opacity: 1, x: 0, rotate: 0, scale: 1 }}
-              exit={
-                reduced
-                  ? { opacity: 0 }
-                  : { opacity: 0, x: -direction * 90, rotate: -direction * 11, scale: 0.88 }
-              }
-              transition={
-                reduced
-                  ? { duration: 0.18 }
-                  : { type: 'spring', stiffness: 250, damping: 26, mass: 0.9 }
-              }
-              className="w-full h-full flex items-center justify-center"
-            >
-              {!isCustomizerOpen && (
-                <motion.img
-                  layoutId={`dish-media-${currentDish.id}`}
-                  src={currentDish.image}
-                  alt={currentDish.imageAlt}
-                  width={445}
-                  height={445}
-                  fetchPriority="high"
-                  draggable={false}
-                  transition={
-                    reduced
-                      ? { duration: 0.18 }
-                      : { type: 'spring', stiffness: 260, damping: 28, mass: 0.9 }
-                  }
-                  className="w-full h-full object-contain dish-float-shadow pointer-events-none"
-                />
-              )}
-            </motion.div>
-          </AnimatePresence>
-        </motion.div>
-
-        {/* Minimal arrow buttons sitting cleanly in open whitespace between center and peeking dishes */}
-        {categoryDishes.length > 1 && (
-          <>
-            <button
-              type="button"
-              onClick={() => stepDish(-1)}
-              aria-label="Previous dish"
-              className="hidden sm:flex absolute left-[24%] md:left-[26%] lg:left-[calc(50%-252px)] top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full items-center justify-center transition-colors duration-150 hover:bg-[#FFFDF9]"
-              style={{
-                backgroundColor: 'rgba(255, 253, 249, 0.86)',
-                color: 'var(--ink)',
-                boxShadow: '0 8px 20px rgba(34,32,30,0.09)',
-              }}
-            >
-              <ChevronLeft className="w-5 h-5" strokeWidth={1.8} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => stepDish(1)}
-              aria-label="Next dish"
-              className="hidden sm:flex absolute right-[24%] md:right-[26%] lg:right-[calc(50%-252px)] top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full items-center justify-center transition-colors duration-150 hover:bg-[#FFFDF9]"
-              style={{
-                backgroundColor: 'rgba(255, 253, 249, 0.86)',
-                color: 'var(--ink)',
-                boxShadow: '0 8px 20px rgba(34,32,30,0.09)',
-              }}
-            >
-              <ChevronRight className="w-5 h-5" strokeWidth={1.8} aria-hidden="true" />
-            </button>
-          </>
-        )}
+          <ChevronLeft className="w-5 h-5" strokeWidth={1.8} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => stepBy(1)}
+          aria-label="Next dish"
+          className="hidden sm:flex absolute right-[24%] md:right-[26%] lg:right-[calc(50%-252px)] top-1/2 -translate-y-1/2 z-40 w-11 h-11 rounded-full items-center justify-center transition-colors duration-150 hover:bg-[#FFFDF9]"
+          style={{
+            backgroundColor: 'rgba(255, 253, 249, 0.88)',
+            color: 'var(--ink)',
+            boxShadow: '0 8px 20px rgba(34,32,30,0.09)',
+          }}
+        >
+          <ChevronRight className="w-5 h-5" strokeWidth={1.8} aria-hidden="true" />
+        </button>
       </div>
 
-      {/* Dish pagination dots */}
-      {categoryDishes.length > 1 && (
-        <div className="mt-1 flex items-center justify-center gap-2" aria-label="Dish selector dots">
-          {categoryDishes.map((dish, idx) => {
-            const active = idx === activeIndex;
-            return (
-              <button
-                key={dish.id}
-                type="button"
-                onClick={() => {
-                  setDirection(idx > activeIndex ? 1 : -1);
-                  onSelectDishId(dish.id);
-                }}
-                aria-label={`Select ${dish.name}`}
-                aria-pressed={active}
-                className="h-2 rounded-full transition-[width,background-color] duration-200"
-                style={{
-                  width: active ? '22px' : '7px',
-                  backgroundColor: active ? 'var(--accent)' : 'rgba(34,32,30,0.18)',
-                }}
-              />
-            );
-          })}
-        </div>
-      )}
+      {/* Dish pagination dots synced to continuous circular track */}
+      <div className="mt-1 flex items-center justify-center gap-1.5" aria-label="Dish selector dots">
+        {allHeroDishes.map((dish, idx) => {
+          const active = idx === activeGlobalIndex;
+          return (
+            <button
+              key={dish.id}
+              type="button"
+              onClick={() => jumpToGlobalIndex(idx)}
+              aria-label={`Slide to ${dish.name}`}
+              aria-pressed={active}
+              className="h-2 rounded-full transition-[width,background-color] duration-200"
+              style={{
+                width: active ? '22px' : '7px',
+                backgroundColor: active ? 'var(--accent)' : 'rgba(34,32,30,0.18)',
+              }}
+            />
+          );
+        })}
+      </div>
 
       {/* Centered dish metadata */}
       <div className="mx-auto max-w-[440px] px-4 mt-2.5 text-center">
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={`info-${currentDish.id}`}
-            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 10 }}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, y: -8 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
           >
             <h2
               className="text-[21px] sm:text-[25px] font-semibold tracking-[-0.025em] leading-tight"

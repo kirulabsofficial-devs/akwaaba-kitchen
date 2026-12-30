@@ -85,6 +85,14 @@ export function App() {
     }
   }, []);
 
+  const handleSelectDishId = useCallback((dishId: string) => {
+    setActiveDishId(dishId);
+    const dish = RESTAURANT_CONFIG.dishes.find((d) => d.id === dishId);
+    if (dish && dish.category !== 'drinks') {
+      setActiveCategory(dish.category as HeroCategoryId);
+    }
+  }, []);
+
   const handleCommitCustomAdd = useCallback(
     ({
       dish,
@@ -186,7 +194,7 @@ export function App() {
             activeCategory={activeCategory}
             activeDishId={activeDishId}
             onSelectCategory={handleSelectCategory}
-            onSelectDishId={setActiveDishId}
+            onSelectDishId={handleSelectDishId}
             onCustomize={(dish) => setCustomizingDish(dish)}
             isCustomizerOpen={Boolean(customizingDish)}
           />
